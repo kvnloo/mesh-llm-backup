@@ -79,16 +79,26 @@ pub(super) async fn probe_openai_compatible_http_endpoint_for_protocol(
 
     match client.get(models_url.clone()).send().await {
         Ok(response) if response.status().is_success() => {
-            let detail = Some(format!("GET {} -> {}", models_url, response.status()));
-            let (models, parameter_counts_b) = parse_models_response(response, protocol)
-                .await
-                .unwrap_or_default();
-            EndpointHealthRecord {
-                state: "healthy".into(),
-                available: true,
-                detail,
-                models,
-                parameter_counts_b,
+            let status = response.status();
+            // An unreadable body is a failed probe, so the degraded grace keeps
+            // the last models and sizes instead of dropping them at once.
+            match parse_models_response(response, protocol).await {
+                Ok((models, parameter_counts_b)) => EndpointHealthRecord {
+                    state: "healthy".into(),
+                    available: true,
+                    detail: Some(format!("GET {models_url} -> {status}")),
+                    models,
+                    parameter_counts_b,
+                },
+                Err(err) => EndpointHealthRecord {
+                    state: "unhealthy".into(),
+                    available: false,
+                    detail: Some(format!(
+                        "GET {models_url} -> {status}, unreadable body: {err}"
+                    )),
+                    models: Vec::new(),
+                    parameter_counts_b: BTreeMap::new(),
+                },
             }
         }
         Ok(response) => EndpointHealthRecord {
@@ -310,6 +320,25 @@ mod tests {
                 .contains("503 Service Unavailable")
         );
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn openai_http_endpoint_probe_marks_an_unreadable_body_unavailable() {
+        let (address, handle, _) =
+            spawn_fake_models_server(vec![("200 OK", "<html>not json</html>")]).await;
+
+        let health = probe_openai_compatible_http_endpoint(&address).await;
+        assert!(!health.available);
+        assert_eq!(health.state, "unhealthy");
+        assert!(
+            health
+                .detail
+                .as_deref()
+                .unwrap_or_default()
+                .contains("unreadable body")
+        );
 
         handle.await.unwrap();
     }
