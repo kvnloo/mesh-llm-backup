@@ -147,7 +147,10 @@ that served, which after a model re-pick is `served_exchange_id`. When that
 dispatch went to a peer it also carries `x-mesh-served-by`, whether or not the
 caller named a node. `X-Exchange-Id` always replaces an upstream value.
 `x-mesh-served-by` does so only when the host names a peer; otherwise an
-upstream value stays on the response paths that keep upstream headers. With `MESH_LLM_STREAM_RESUME=1` a second peer
+upstream value stays on the response paths that keep upstream headers. It names
+the node that answered, not every node that ran layers of a split model, and a
+response without it may still have been served remotely: its absence does not
+show that the request stayed local. With `MESH_LLM_STREAM_RESUME=1` a second peer
 can finish an answer after its headers are sent, so they name only the first.
 The raw payload remains available for additive fields outside the typed view.
 
